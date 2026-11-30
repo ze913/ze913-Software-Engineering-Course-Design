@@ -1,0 +1,47 @@
+%% LostFound 用例图（初稿 v1）｜2026-11-30
+%% 来源需求：docs/02-SRS v1.2 §3.1（REQ-01～REQ-20）；角色与权限 §2.2；干系人 docs/01 §3（S1–S8）
+%% 主参与者：GUEST（S3 游客）/ USER（S1 失主、S2 拾获者）/ ADMIN（S4 管理员）
+%% 次参与者：SMTP 邮件服务（外部系统）——REQ-13 外部集成点；对应对话3"次参与者＝被动配合的外部系统"
+%% 横切说明：F17 RBAC 为全角色用例（接口层强制，REQ-17）；F18 由 GUEST 发起、ADMIN 执行；
+%%          F13 由 F11 审核/F12 归还触发（系统自动发送）
+flowchart LR
+    subgraph LF["LostFound 校园失物招领平台（系统边界）"]
+        direction LR
+        UC01(["F01 游客浏览列表<br/>REQ-01"])
+        UC02(["F02 地点/分类/关键词检索<br/>REQ-02"])
+        UC03(["F03 详情与线下代收点<br/>REQ-03"])
+        UC04(["F04 注册账号<br/>REQ-04"])
+        UC05(["F05 登录与退出<br/>REQ-05"])
+        UC06(["F06 发布招领信息<br/>REQ-06"])
+        UC07(["F07 发布失物信息<br/>REQ-07"])
+        UC08(["F08 管理我的发布<br/>REQ-08"])
+        UC09(["F09 提交认领申请<br/>REQ-09"])
+        UC10(["F10 查看与撤回申请<br/>REQ-10"])
+        UC11(["F11 审核认领申请<br/>REQ-11"])
+        UC12(["F12 确认归还<br/>REQ-12"])
+        UC13(["F13 认领结果邮件通知<br/>REQ-13"])
+        UC14(["F14 物品管理（下架/改分类）<br/>REQ-14"])
+        UC15(["F15 代录线下物品<br/>REQ-15"])
+        UC16(["F16 禁用违规账号<br/>REQ-16"])
+        UC17(["F17 三角色权限隔离 RBAC<br/>REQ-17"])
+        UC18(["F18 忘记密码人工重置<br/>REQ-18"])
+        UC19(["F19 平台统计看板<br/>REQ-19"])
+        UC20(["F20 导出流转日志<br/>REQ-20"])
+    end
+
+    GUEST["游客 GUEST（未登录）"]
+    USER["学生 USER（失主/拾获者）"]
+    ADMIN["管理员 ADMIN"]
+    SMTP["SMTP 邮件服务<br/>（次参与者·外部系统）"]
+
+    GUEST --> UC01 & UC02 & UC03 & UC04 & UC05
+    USER --> UC06 & UC07 & UC08 & UC09 & UC10
+    ADMIN --> UC11 & UC12 & UC14 & UC15 & UC16 & UC19 & UC20
+    GUEST -.-> UC18
+    ADMIN -.-> UC18
+    UC11 -.->|触发| UC13
+    UC12 -.->|触发| UC13
+    UC13 -.->|发送邮件| SMTP
+    GUEST -.-> UC17
+    USER -.-> UC17
+    ADMIN -.-> UC17
