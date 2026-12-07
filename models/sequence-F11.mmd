@@ -1,0 +1,47 @@
+%% LostFound 顺序图：F11 审核认领申请（通过/驳回＋理由）v1｜2026-12-07
+%% 来源需求：docs/02-SRS v1.2 REQ-11（用户故事 #14）；对应用例 UC-F11
+%% 本图同时展示 F13 邮件通知的触发点与失败重试（REQ-13/NFR-03）
+%% 场景：管理员审核；通过 → 记录"待归还"＋其余待审自动驳回；驳回理由必填 ≥5 字
+%% 注意：数据库/实体类从不主动发起消息（只应答）；SMTP 失败不阻断审核（NFR-03）
+sequenceDiagram
+
+    actor ADM as 管理员（ADMIN）
+    participant RC as ReviewController
+    participant RS as ReviewService
+    participant CL as Claim
+    participant FI as FoundItem
+    participant SL as StatusLog
+    participant MS as MailService
+    participant NF as Notification
+    participant MX as SMTP
+    actor USR as 申请人（USER）
+
+    ADM->>RC : 打开审核列表（特征描述与物品信息对照）
+    RC->>RS : 提交审核结果（通过 / 驳回＋理由）
+    alt 驳回
+        RS->>RS : 校验理由
+        alt 理由不足 5 字
+            RS-->>RC : 拒绝（理由必填 ≥5 字）
+            RC-->>ADM : 提示补全驳回理由
+        else 理由合格
+            RS->>CL : 申请状态 → 已驳回（记理由）
+            RS->>SL : 写流转日志
+            RS->>MS : 触发驳回邮件（F13）
+            MS->>NF : 创建通知（待投递）
+            MS->>MX : 发送邮件
+            alt SMTP 不可达
+                MS->>NF : 投递状态=失败，入重试队列（每 5 分钟，最多 3 次）
+                MS-->>ADM : 页面提示"通知已排队"（审核不受影响）
+            end
+            MX-->>USR : 邮件送达（含驳回理由原文）
+        end
+    else 通过
+        RS->>CL : 申请状态 → 已通过
+        RS->>CL : 其余待审申请自动驳回
+        RS->>FI : 记录状态 → 待归还
+        RS->>SL : 写流转日志（认领待审 → 待归还）
+        RS->>MS : 触发通过邮件（F13）
+        MS->>NF : 创建通知（待投递）
+        MS->>MX : 发送邮件
+        MX-->>USR : 邮件送达（含物品名/编号/归还地点）
+    end

@@ -1,0 +1,22 @@
+%% LostFound 顺序图：F12 确认归还并闭环留痕 v1｜2026-12-07
+%% 来源需求：docs/02-SRS v1.2 REQ-12（用户故事 #15）；对应用例 UC-F12
+%% 场景：管理员当面核验交付后确认归还，"三段留痕"闭环的最后一步
+%% 说明：已归还为终态（拒绝任何新申请）；停留"待归还"超 7 天计入超时清单
+sequenceDiagram
+
+    actor ADM as 管理员（ADMIN）
+    participant RC as ReviewController
+    participant RS as ReviewService
+    participant FI as FoundItem
+    participant SL as StatusLog
+
+    ADM->>RC : 打开"待归还"清单（含超时清单：停留>7 天）
+    ADM->>RC : 当面核验交付，点击确认归还
+    RC->>RS : 确认归还请求
+    RS->>FI : 记录状态 → 已归还（终态）
+    RS->>SL : 写流转日志（时间/操作人/待归还→已归还/理由）
+    RS-->>RC : 归还确认成功
+    RC-->>ADM : 页面更新为已归还
+
+    note over FI : 已归还记录拒绝任何新申请（REQ-12 验收项）
+    note over SL : 每次状态变更必写流转日志（REQ-20 导出依据）

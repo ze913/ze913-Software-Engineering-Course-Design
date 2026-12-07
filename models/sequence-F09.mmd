@@ -1,0 +1,30 @@
+%% LostFound 顺序图：F09 提交认领申请（附特征描述）v1｜2026-12-07
+%% 来源需求：docs/02-SRS v1.2 REQ-09（用户故事 #12）；对应用例 UC-F09
+%% 场景：申请人对招领记录发起认领；异常路径含"特征描述<10 字被拒"与"同记录待审已满 3 条被拒"
+sequenceDiagram
+
+    actor APP as 申请人（USER）
+    participant CC as ClaimController
+    participant CS as ClaimService
+    participant FI as FoundItem
+    participant CL as Claim
+    participant SL as StatusLog
+
+    APP->>CC : 提交认领申请（附特征描述）
+    CC->>CC : 校验特征描述
+    alt 不足 10 字
+        CC-->>APP : 提示文案（≥10 字）并阻止提交
+    else ≥10 字
+        CC->>CS : 提交申请
+        CS->>CS : 待审上限校验（同记录待审申请<3）
+        alt 已满 3 条
+            CS-->>CC : 拒绝（第 4 条不予受理）
+            CC-->>APP : 提示该记录待审申请已满
+        else 可受理
+            CS->>CL : 创建申请（状态=审核中）
+            CS->>FI : 记录状态 → 认领待审
+            CS->>SL : 写流转日志（待认领 → 认领待审）
+            CS-->>CC : 提交成功
+            CC-->>APP : 个人中心显示"审核中"
+        end
+    end
