@@ -1,0 +1,224 @@
+%% LostFound 分析类图 v1｜2026-12-07（对话4：类图覆盖全部核心用例）
+%% 来源需求：docs/02-SRS v1.2 §3.3 核心数据实体（需求层面）＋§3.1 用例清单 F01–F20
+%% 圈名词得类、划形容词做属性（Ch10 语法分析页三步法）：
+%%   名词=实体类（§3.3）；形容词/数据=属性；"这个类会做什么"=控制类职责
+%% 覆盖用例对照表见 models/README.md「类图 ↔ 用例覆盖矩阵」
+%% 约束：只画到"能指导设计"（分几个模块、数据放哪）；不画数据库字段与函数签名（第 14 章构件设计的事）
+%% 角色：GUEST 无账号对象，仅能访问 BrowseController 的只读接口（接口层由 SecurityInterceptor 强制，REQ-17）
+classDiagram
+
+    %% ============ 实体层：SRS §3.3 核心数据实体（7 个） ============
+
+    class User {
+        -account : 学号/邮箱（唯一）
+        -nickname : 昵称
+        -passwordHash : BCrypt哈希
+        +role : USER或ADMIN
+        +status : 正常或禁用
+    }
+    class LostItem {
+        -name : 物品名
+        -location : 遗失地点
+        -time : 遗失时间
+        -category : 分类
+        -description : 描述
+        -contact : 联系方式（可脱敏）
+        +status : 寻找中/已完成/已下架
+    }
+    class FoundItem {
+        -name : 物品名
+        -location : 拾获地点
+        -time : 拾获时间
+        -category : 分类
+        -description : 描述
+        -source : 用户发布/线下代录
+        +status : 待认领/认领待审/待归还/已归还/已下架
+    }
+    class Claim {
+        -featureDesc : 特征描述（≥10字）
+        -rejectReason : 驳回理由（≥5字）
+        +status : 审核中/已通过/已驳回/已撤回
+    }
+    class StatusLog {
+        -time : 变更时间
+        -operator : 操作人
+        -fromStatus : 原状态
+        -toStatus : 新状态
+        -reason : 理由
+    }
+    class CollectionPoint {
+        -name : 名称
+        -building : 楼栋
+        -openHours : 开放时段
+        -location : 位置说明
+    }
+    class Notification {
+        -type : 类型（通过/驳回/归还等）
+        -content : 内容
+        +deliveryStatus : 待投递/已投递/失败
+        -retryCount : 重试次数（≤3）
+    }
+
+    %% ============ 边界层：按角色分组的接口入口（6 个） ============
+
+    class BrowseController {
+        浏览列表（F01）
+        组合检索（F02）
+        详情与代收点（F03）
+    }
+    class AuthController {
+        注册（F04）
+        登录退出（F05）
+        人工重置密码入口（F18）
+    }
+    class PublishController {
+        发布招领（F06）
+        发布失物（F07）
+        管理我的发布（F08）
+    }
+    class ClaimController {
+        提交认领申请（F09）
+        查看撤回申请（F10）
+    }
+    class ReviewController {
+        审核认领申请（F11）
+        确认归还（F12）
+    }
+    class AdminController {
+        物品管理（F14）
+        代录（F15）
+        禁用账号（F16）
+        统计看板（F19）
+        日志导出（F20）
+    }
+
+    %% ============ 控制层：模块职责（9 个，操作只画到职责粒度） ============
+
+    class SearchService {
+        三条件组合过滤()
+        结果计数()
+    }
+    class AuthService {
+        注册校验()
+        登录与锁定()
+        临时密码重置()
+    }
+    class PublishService {
+        发布与防灌水()
+        编辑与下架()
+        标记已找回()
+        联系方式脱敏()
+    }
+    class ClaimService {
+        提交校验()
+        待审上限校验()
+        撤回回退()
+    }
+    class ReviewService {
+        审核通过与驳回()
+        其余申请自动驳回()
+        确认归还()
+    }
+    class AdminService {
+        违规下架()
+        改分类()
+        代录()
+        禁用账号()
+    }
+    class StatsService {
+        看板统计()
+        超时清单()
+    }
+    class ExportService {
+        导出CSV()
+        敏感字段脱敏()
+    }
+    class MailService {
+        发送通知()
+        失败重试()
+    }
+
+    %% ============ 横切：接口层强制（1 个） ============
+
+    class SecurityInterceptor {
+        角色校验()
+        审计日志()
+    }
+
+    %% ============ 外部系统（次参与者，REQ-13 唯一集成点） ============
+
+    class SMTP {
+        邮件投递
+    }
+
+    %% ---------- 实体间关联（圈名词画关联线，线上标多重性） ----------
+
+    User "1" --> "0..*" LostItem : 发布（F07）
+    User "1" --> "0..*" FoundItem : 发布（F06，来源=用户发布）
+    User "1" --> "0..*" Claim : 提交申请（F09）
+    FoundItem "1" --> "0..*" Claim : 收到申请（同记录待审≤3）
+    CollectionPoint "1" --> "0..*" FoundItem : 代录来源/归还地点（F15）
+    User "1" --> "0..*" Notification : 接收（F13）
+    Claim "1" --> "0..*" Notification : 结果通知（F13）
+    FoundItem "1" --> "0..*" StatusLog : 状态留痕（REQ-20）
+    LostItem "1" --> "0..*" StatusLog : 状态留痕（REQ-20）
+    Claim "1" --> "0..*" StatusLog : 状态留痕（REQ-20）
+
+    %% ---------- 边界 → 控制（调用） ----------
+
+    BrowseController ..> SearchService : 调用
+    AuthController ..> AuthService : 调用
+    PublishController ..> PublishService : 调用
+    ClaimController ..> ClaimService : 调用
+    ReviewController ..> ReviewService : 调用
+    AdminController ..> AdminService : 调用
+    AdminController ..> StatsService : 调用
+    AdminController ..> ExportService : 调用
+
+    %% ---------- 控制 → 实体（操作） ----------
+
+    SearchService ..> FoundItem : 检索命中
+    SearchService ..> LostItem : 检索命中
+    AuthService ..> User : 注册/登录/锁定/重置
+    PublishService ..> LostItem : 创建与维护
+    PublishService ..> FoundItem : 创建与维护
+    PublishService ..> StatusLog : 写流转日志
+    PublishService ..> User : 防灌水计数
+    ClaimService ..> Claim : 创建与更新
+    ClaimService ..> FoundItem : 状态联动
+    ReviewService ..> Claim : 审核结果
+    ReviewService ..> FoundItem : 状态联动
+    ReviewService ..> StatusLog : 写流转日志
+    AdminService ..> FoundItem : 下架/改分类/代录
+    AdminService ..> LostItem : 违规下架
+    AdminService ..> User : 禁用
+    AdminService ..> CollectionPoint : 代录归属
+    StatsService ..> FoundItem : 统计口径
+    StatsService ..> LostItem : 统计口径
+    StatsService ..> Claim : 统计口径
+    ExportService ..> StatusLog : 读取导出
+    ExportService ..> User : 脱敏处理
+    MailService ..> Notification : 投递与重试
+    MailService ..> SMTP : 发送（外部）
+
+    %% ---------- 邮件触发（F13：审核结果/自动驳回/归还确认 触发通知） ----------
+
+    ReviewService ..> MailService : 结果通知（F13）
+    AdminService ..> MailService : 下架驳回通知（F13/F14）
+
+    %% ---------- 横切：接口层统一拦截（F17） ----------
+
+    SecurityInterceptor ..> User : 读取角色判定
+    SecurityInterceptor ..> BrowseController : 只读放行（GUEST）
+    SecurityInterceptor ..> PublishController : USER
+    SecurityInterceptor ..> ClaimController : USER
+    SecurityInterceptor ..> ReviewController : ADMIN
+    SecurityInterceptor ..> AdminController : ADMIN
+
+    %% ---------- 说明 ----------
+
+    note for BrowseController "GUEST 免登录可访问（F01/02/03）；写操作跳登录并保留原地址"
+    note for User "ADMIN 账号由部署者预置，不开放注册（REQ-04）；累计 3 次冒领判定可禁用（F16）"
+    note for SMTP "外部系统·次参与者（SRS §1.3）；可达性风险 R-01：SMTP 双通道＋Server酱 备用（NFR-03）"
+    note for SecurityInterceptor "REQ-17：越权请求返回 401/403 并记审计日志，不依赖前端隐藏按钮"
+    note for StatusLog "硬约束：每次状态变更必须写入（时间/操作人/原状态/新状态/理由），供 F20 导出"
