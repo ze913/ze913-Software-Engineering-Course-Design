@@ -1,0 +1,30 @@
+%% LostFound 顺序图：F17 三角色权限隔离（RBAC）v1｜2026-12-07
+%% 来源需求：docs/02-SRS v1.2 REQ-17（用户故事 #20）；对应用例 UC-F17
+%% 场景：接口层统一拦截（SecurityInterceptor），不依赖前端隐藏按钮
+%% 异常路径：GUEST 写操作 401/403 零写入；USER 越权 ADMIN 接口 403 并记审计日志
+sequenceDiagram
+
+    actor G as 游客（GUEST）
+    actor U as 学生（USER）
+    participant SI as SecurityInterceptor
+    participant PC as PublishController
+    participant RC as ReviewController
+    participant USR as User
+
+    G->>SI : 请求发布接口（未登录）
+    SI->>USR : 无会话，读取角色
+    SI-->>G : 401 跳登录（保留原地址），零写入
+    note over SI : 越权请求记审计日志（REQ-17）
+
+    U->>SI : 请求审核接口（USER 角色）
+    SI->>USR : 读取角色（USER）
+    SI-->>U : 403 拒绝＋记审计日志
+
+    U->>SI : 请求发布接口（USER 角色）
+    SI->>USR : 读取角色（USER）
+    SI->>PC : 放行（写操作仅限本人数据）
+
+    U->>SI : 请求审核接口（ADMIN 才可）
+    SI-->>RC : 仅 ADMIN 放行（本图以虚线示意拦截）
+
+    note over RC : ADMIN 可进审核/下架/代录/用户管理四入口（F17 验收项）

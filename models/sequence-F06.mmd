@@ -1,0 +1,29 @@
+%% LostFound 顺序图：F06 发布招领信息（低门槛）v1｜2026-12-07
+%% 来源需求：docs/02-SRS v1.2 REQ-06（用户故事 #9）；对应用例 UC-F06
+%% 参与者=类图边界/控制/实体类（谁先调谁、返回什么，一目了然）
+%% 场景：拾获者发布招领；异常路径含"缺时间字段阻止提交"与"10 分钟第 4 条防灌水"
+sequenceDiagram
+
+    actor PUB as 发布者（USER）
+    participant PC as PublishController
+    participant PS as PublishService
+    participant FI as FoundItem
+    participant SL as StatusLog
+
+    PUB->>PC : 填写发布表单（物品名/地点/时间/分类）
+    PC->>PC : 必填校验
+    alt 缺时间字段
+        PC-->>PUB : 阻止提交，提示补全
+    else 必填齐全
+        PC->>PS : 发布请求
+        PS->>PS : 防灌水检查（10 分钟内第 4 条？）
+        alt 触发防灌水
+            PS-->>PC : 拒绝（防灌水提示）
+            PC-->>PUB : 提示稍后再发
+        else 通过检查
+            PS->>FI : 创建记录（来源=用户发布，状态=待认领）
+            PS->>SL : 写流转日志（— → 待认领）
+            PS-->>PC : 发布成功
+            PC-->>PUB : 2 秒内跳转详情页
+        end
+    end
