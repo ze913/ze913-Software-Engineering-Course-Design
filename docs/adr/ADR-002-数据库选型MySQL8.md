@@ -1,6 +1,6 @@
 # ADR-002：数据库选型 MySQL 8
 
-- 状态：提议（设计评审 R-02 进行中，签字后转已接受）
+- 状态：已接受（设计评审 R-02 签字，review Issue #35，2026-12-18）
 - 关联：docs/04-设计规约/database-design.md、db/schema.sql、SRS §1.4 运行环境
 
 ## 背景

@@ -173,7 +173,7 @@ flowchart TB
 ## 9. 评审记录
 
 - 评审类型：设计评审（第 6 课检查点：概要设计规约评审签字——架构图＋数据库 ER＋API 契约）
-- 评审 Issue：#N（review 标签）｜ 评审单归档：docs/09-评审记录/R-02-概要设计.md
+- 评审 Issue：[#35](https://github.com/ze913/ze913-Software-Engineering-Course-Design/issues/35)（review 标签）｜ 评审单归档：docs/09-评审记录/R-02-概要设计.md
 - 评审签字：<u>ze913（架构工程师，AI 辅助复核；清单一/二/三 对照结论见评审单）2026-12-18</u>
 
 ## 修订记录
