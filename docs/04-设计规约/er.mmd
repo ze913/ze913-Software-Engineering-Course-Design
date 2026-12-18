@@ -1,0 +1,109 @@
+%% 概要设计·数据库 ER 图（第 6 课检查点；来源：SRS §3.3 核心数据实体，7 实体 + 设计新增 1 字典表）
+%% 三范式白话版：一条信息只存一处，其余用编号引用（分类名只在 category；代收点信息只在 collection_point）
+%% status_log 为多态留痕表（entity_type + entity_id），MySQL 无多态外键，故不与三实体画 FK 线（见 database-design.md §5）
+erDiagram
+    USER ||--o{ LOST_ITEM : "发布"
+    USER ||--o{ FOUND_ITEM : "发布/代录"
+    USER ||--o{ CLAIM : "申请(claimant)/审核(reviewed_by)"
+    USER ||--o{ NOTIFICATION : "接收"
+    USER |o--o{ STATUS_LOG : "操作人(可空=系统)"
+    CATEGORY ||--o{ LOST_ITEM : "分类"
+    CATEGORY ||--o{ FOUND_ITEM : "分类"
+    COLLECTION_POINT ||--o{ FOUND_ITEM : "代录来源(仅 OFFLINE)"
+    FOUND_ITEM ||--o{ CLAIM : "被申请认领"
+
+    USER {
+        bigint id PK "自增主键"
+        varchar account UK "学号/邮箱，REQ-04 唯一"
+        varchar nickname "昵称，REQ-05 展示"
+        varchar password_hash "BCrypt 60 位，NFR-02"
+        enum role "USER/ADMIN，REQ-17（ADMIN 预置）"
+        enum status "ACTIVE/DISABLED，REQ-16"
+        tinyint login_fail_count "连续失败次数，REQ-05"
+        datetime locked_until "锁定至，REQ-05 锁 10 分钟"
+        tinyint must_change_password "首登强制修改，REQ-18"
+        datetime temp_password_expires_at "临时密码过期（24h 一次性），REQ-18"
+        datetime created_at
+        datetime updated_at
+    }
+
+    CATEGORY {
+        bigint id PK
+        varchar name UK "分类名只存一处（3NF，REQ-14 改分类）"
+    }
+
+    LOST_ITEM {
+        bigint id PK
+        bigint publisher_id FK "→user.id，REQ-07/08"
+        bigint category_id FK "→category.id，REQ-02 检索"
+        varchar name "物品名，REQ-07 必填"
+        varchar location "地点，REQ-07 必填"
+        datetime lost_time "丢失时间，REQ-07 必填"
+        varchar description "描述，可空"
+        varchar contact "联系方式原值，读出时掩码（NFR-02）"
+        enum contact_visible "PUBLIC/PRIVATE，REQ-07"
+        enum status "SEEKING/COMPLETED/TAKEN_DOWN，SRS §3.2"
+        datetime created_at
+        datetime updated_at
+    }
+
+    FOUND_ITEM {
+        bigint id PK
+        bigint publisher_id FK "→user.id；代录时展示为代收点名称（REQ-15）"
+        bigint category_id FK "→category.id，REQ-14 改分类"
+        bigint collection_point_id FK "→collection_point.id，可空（仅 OFFLINE，REQ-15）"
+        varchar name "物品名，REQ-06 必填"
+        varchar location "拾获地点，REQ-06 必填"
+        datetime found_time "拾获时间，REQ-06 必填"
+        varchar description "描述，可空"
+        enum source "USER/OFFLINE，REQ-15 来源标注"
+        varchar return_location "归还地点（审核通过时填写；代录默认取代收点），REQ-13/15"
+        enum status "PENDING_CLAIM/CLAIM_REVIEW/PENDING_RETURN/RETURNED/TAKEN_DOWN，SRS §3.2"
+        datetime created_at
+        datetime updated_at
+    }
+
+    CLAIM {
+        bigint id PK
+        bigint found_item_id FK "→found_item.id，REQ-09"
+        bigint claimant_id FK "→user.id，REQ-09"
+        varchar description "特征描述，≥10 字（业务层校验），REQ-09"
+        enum status "REVIEWING/APPROVED/REJECTED/WITHDRAWN，SRS §3.2"
+        varchar reject_reason "驳回理由 ≥5 字，可空，REQ-11"
+        enum reject_type "NORMAL/FALSE_CLAIM 冒领判定，REQ-16（计数派生）"
+        bigint reviewed_by FK "→user.id，可空"
+        datetime reviewed_at "可空"
+        datetime created_at
+    }
+
+    STATUS_LOG {
+        bigint id PK
+        enum entity_type "LOST_ITEM/FOUND_ITEM/CLAIM，多态关联（无 FK，见 §5）"
+        bigint entity_id "对应实体 id"
+        bigint operator_id FK "→user.id，可空（系统自动动作=null，REQ-11/14）"
+        varchar operator_name "操作人昵称快照（审计例外，见 §4.3）"
+        varchar from_status "原状态，REQ-20 五字段"
+        varchar to_status "新状态，REQ-20 五字段"
+        varchar reason "理由，REQ-20 五字段"
+        datetime created_at "时间，REQ-20 五字段（按时间正序导出）"
+    }
+
+    COLLECTION_POINT {
+        bigint id PK
+        varchar name "代收点名称，REQ-03 展示 ≥3 个"
+        varchar building "楼栋，REQ-03"
+        varchar hours "开放时段，REQ-03"
+        varchar location_desc "位置说明，REQ-03"
+    }
+
+    NOTIFICATION {
+        bigint id PK
+        bigint user_id FK "→user.id，REQ-13"
+        enum type "CLAIM_APPROVED/CLAIM_REJECTED/CLAIM_AUTO_REJECTED/ITEM_TAKEN_DOWN"
+        enum channel "SMTP/SERVER_CHAN，双通道（R-01）"
+        varchar content "内容（物品名/编号/归还地点；驳回含理由原文），REQ-13"
+        enum delivery_status "PENDING/SENT/FAILED，NFR-03 重试队列"
+        tinyint retry_count "已重试次数 ≤3，REQ-13"
+        datetime sent_at "可空"
+        datetime created_at
+    }

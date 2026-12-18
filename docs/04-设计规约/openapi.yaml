@@ -1,0 +1,1219 @@
+# LostFound API 契约（OpenAPI 3.0.3）——第 6 课检查点「API 契约文档化（OpenAPI 或等效）」
+# 规则（api-contract.md §1）：契约=门窗尺寸单，改签名=毁约；变更走 change-request 流程评估兼容性
+# 内外接口分清：本文件只描述「给人用的界面」（REST）；对外部系统（SMTP/Server酱）与内部模块间接口见 api-contract.md §2/§3
+# x-role：RBAC 约定（REQ-17，SecurityInterceptor 接口层强制）——GUEST=免登录；USER=已登录；ADMIN=管理端。401/403 均记审计日志。
+# 示例数据一律占位符，无真实个人信息（NFR-02 / 原则五）
+openapi: 3.0.3
+info:
+  title: LostFound 校园失物招领平台 API
+  description: |
+    对应 docs/02-SRS.md v1.3（20 功能 + 3 非功能需求）与 docs/04-设计规约/api-contract.md。
+    契约纪律：每个接口的入参、出参、报错白纸黑字；实现与契约不符即缺陷（验收口径）。
+    渲染：https://mermaid.live 之外的 Swagger UI / Redocly 均可直接加载本文件。
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: 本地开发环境
+tags:
+  - name: browse
+    description: F01–F03 浏览检索（GUEST 可用）
+  - name: auth
+    description: F04/F05/F18 认证与账号
+  - name: publish
+    description: F06–F08 发布管理（USER）
+  - name: claim
+    description: F09/F10 认领申请（USER）
+  - name: admin
+    description: F11/F12/F14–F16/F19/F20 管理端（ADMIN）
+paths:
+  # ============ 浏览检索（F01–F03）============
+  /api/v1/items/found:
+    get:
+      tags: [browse]
+      summary: F01/F02 招领列表 + 三条件检索
+      description: 游客可见；地点/分类/关键词组合过滤，只显示同时命中项并显示结果数；空结果给引导文案（前端渲染）；未登录可访问（REQ-01/02）
+      x-role: [GUEST]
+      security: []
+      parameters:
+        - name: categoryId
+          in: query
+          schema: { type: integer, format: int64 }
+          description: 分类编号（REQ-02）
+        - name: location
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: 地点筛选（REQ-02）
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: 关键词，物品名与描述包含匹配（REQ-02）
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING_CLAIM, CLAIM_REVIEW, PENDING_RETURN, RETURNED, TAKEN_DOWN] }
+          description: 状态筛选；缺省=全部（默认列表排除已下架）
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 命中列表与总数
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PagedFoundItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/items/lost:
+    get:
+      tags: [browse]
+      summary: F01/F02 失物列表 + 三条件检索
+      description: 同 /items/found（REQ-01/02）；默认只显示「寻找中」
+      x-role: [GUEST]
+      security: []
+      parameters:
+        - name: categoryId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: location
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [SEEKING, COMPLETED, TAKEN_DOWN] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 命中列表与总数
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PagedLostItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/collection-points:
+    get:
+      tags: [browse]
+      summary: F03 线下代收点列表
+      description: 免注册可见，≥3 个代收点（楼栋+开放时段+位置，REQ-03）
+      x-role: [GUEST]
+      security: []
+      responses:
+        "200":
+          description: 代收点列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CollectionPoint" }
+  # ============ 认证（F04/F05/F18）============
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      summary: F04 注册账号
+      description: 学号/邮箱唯一、密码 ≥8 位且两次一致；成功即自动登录（返回 token）；重复注册 409 且不产生重复记录（REQ-04）
+      x-role: [GUEST]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: 注册成功并自动登录
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409":
+          description: 账号已存在（REQ-04）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: DUPLICATE_ACCOUNT, message: "该学号/邮箱已注册" }
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: F05 登录
+      description: 连续 5 次密码错误锁定 10 分钟（423 带剩余时长）；登录成功清零计数（REQ-05）
+      x-role: [GUEST]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401":
+          description: 账号或密码错误
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: BAD_CREDENTIALS, message: "账号或密码错误" }
+        "423":
+          description: 账号已锁定（REQ-05）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: ACCOUNT_LOCKED, message: "密码错误次数过多，请 X 分钟后再试", details: { lockedUntil: "2026-12-18T10:30:00Z" } }
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: F05 退出登录
+      description: 会话失效（REQ-05）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: 已退出 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/auth/reset-password:
+    post:
+      tags: [auth]
+      summary: F18 人工兜底重置密码（ADMIN）
+      description: 后台生成 24 小时一次性临时密码，用户首登强制修改（PUT /users/me/password）；过期失效（REQ-18）；登录页展示管理员邮箱与处理时限（前端文案，不发自助表单）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: integer, format: int64 }
+      responses:
+        "201":
+          description: 已生成临时密码
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TempPasswordResponse" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/users/me/password:
+    put:
+      tags: [auth]
+      summary: F18 修改自己的密码（含首登强制修改）
+      description: 首登使用临时密码时必须改密；旧密码校验（REQ-18）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204": { description: 修改成功 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  # ============ 发布管理（F06–F08）============
+  /api/v1/items/lost:
+    get:
+      tags: [browse]
+      summary: F01/F02 失物列表 + 三条件检索
+      description: 同 /items/found（REQ-01/02）；默认只显示「寻找中」
+      x-role: [GUEST]
+      security: []
+      parameters:
+        - name: categoryId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: location
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [SEEKING, COMPLETED, TAKEN_DOWN] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 命中列表与总数
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PagedLostItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [publish]
+      summary: F07 发布失物信息
+      description: 生成「寻找中」记录；联系方式默认脱敏，公开/不公开设置即时同步详情页（REQ-07）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublishLostRequest" }
+      responses:
+        "201":
+          description: 已发布
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LostItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/items/found:
+    get:
+      tags: [browse]
+      summary: F01/F02 招领列表 + 三条件检索
+      description: 游客可见；地点/分类/关键词组合过滤，只显示同时命中项并显示结果数；空结果给引导文案（前端渲染）；未登录可访问（REQ-01/02）
+      x-role: [GUEST]
+      security: []
+      parameters:
+        - name: categoryId
+          in: query
+          schema: { type: integer, format: int64 }
+          description: 分类编号（REQ-02）
+        - name: location
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: 地点筛选（REQ-02）
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: 关键词，物品名与描述包含匹配（REQ-02）
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING_CLAIM, CLAIM_REVIEW, PENDING_RETURN, RETURNED, TAKEN_DOWN] }
+          description: 状态筛选；缺省=全部（默认列表排除已下架）
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 命中列表与总数
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PagedFoundItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [publish]
+      summary: F06 发布招领信息（低门槛）
+      description: 必填仅 4 字段（物品名/地点/时间/分类），生成「待认领」记录；10 分钟内第 4 条触发 429 防灌水提示（REQ-06）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublishFoundRequest" }
+      responses:
+        "201":
+          description: 已发布
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FoundItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/items/lost/{id}:
+    get:
+      tags: [browse]
+      summary: F03 失物详情（含联系方式脱敏规则）
+      description: 联系方式默认中间四位掩码；登录后按可见性返回完整值：PUBLIC 且已登录 → 完整；本人/管理员 → 完整；其余 → contact 字段省略，仅 contactMasked（REQ-07，NFR-02）
+      x-role: [GUEST]
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LostItem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [publish]
+      summary: F08 编辑失物信息
+      description: 编辑后时间戳与详情同步更新；越权编辑他人记录返回 403（REQ-08）；已终态（已完成/已下架）不可编辑 409
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublishLostRequest" }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LostItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/items/found/{id}:
+    get:
+      tags: [browse]
+      summary: F03 招领详情
+      description: 展示物品名/地点/时间/分类/描述/状态六项；已归还记录仍可见但不可再申请（前端不发申请入口，后端申请接口 409 兜底，REQ-03）
+      x-role: [GUEST]
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FoundItem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [publish]
+      summary: F08 编辑招领信息
+      description: 同失物编辑；已归还/已下架不可编辑 409（REQ-08）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublishFoundRequest" }
+      responses:
+        "200":
+          description: 已更新
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FoundItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/items/lost/{id}/complete:
+    post:
+      tags: [publish]
+      summary: F08 标记已找回
+      description: 「寻找中」→「已完成」并移出默认筛选，写流转日志（REQ-08）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 已标记
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LostItem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 非「寻找中」状态（REQ-08 状态机）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: STATE_CONFLICT, message: "当前状态不可标记已找回" }
+  /api/v1/items/lost/{id}/take-down:
+    post:
+      tags: [publish]
+      summary: F08 下架失物
+      description: 下架保留「已下架」标签（软下架，REQ-08）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 已下架
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LostItem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/items/found/{id}/take-down:
+    post:
+      tags: [publish]
+      summary: F08 下架招领（发布者）
+      description: 仅限「待认领」状态（无待审申请）可下架；「认领待审」须由管理员处理（SRS §3.2 状态机只定义管理员下架认领待审记录），否则 409（REQ-08）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 已下架
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FoundItem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 存在待审申请（须由管理员处理）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: STATE_CONFLICT, message: "存在待审认领申请，请联系管理员处理" }
+  # ============ 认领申请（F09/F10）============
+  /api/v1/claims:
+    get:
+      tags: [claim]
+      summary: F10 我的认领申请列表
+      description: 个人中心显示状态（审核中/已通过/已驳回/已撤回）与驳回理由（REQ-10）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [REVIEWING, APPROVED, REJECTED, WITHDRAWN] }
+      responses:
+        "200":
+          description: 申请列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Claim" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/claims/{id}:
+    get:
+      tags: [claim]
+      summary: F10 申请详情
+      description: 含驳回理由原文；非本人且非管理员 403（REQ-10）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 申请详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Claim" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/items/found/{id}/claims:
+    post:
+      tags: [claim]
+      summary: F09 提交认领申请
+      description: 特征描述 ≥10 字（附提示文案）；提交后物品→「认领待审」；同记录待审申请 ≤3 条，第 4 条被拒；已归还记录不可申请（REQ-09/03）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClaimCreateRequest" }
+      responses:
+        "201":
+          description: 已提交
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Claim" }
+        "400":
+          description: 特征描述不足 10 字
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: VALIDATION_ERROR, message: "特征描述至少 10 字（请描述物品的独有特征，便于管理员核验）" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 已归还不可申请 / 同记录待审已满 3 条
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              examples:
+                returned: { value: { code: STATE_CONFLICT, message: "该物品已归还，不可再申请" } }
+                limit: { value: { code: CLAIM_LIMIT_EXCEEDED, message: "该物品的待审申请已达 3 条上限" } }
+  /api/v1/claims/{id}/withdraw:
+    post:
+      tags: [claim]
+      summary: F10 撤回认领申请
+      description: 「审核中」可撤回；全部撤回则记录回退「待认领」；已通过不可撤回（REQ-10）
+      x-role: [USER]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 已撤回
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Claim" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 非「审核中」状态
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: STATE_CONFLICT, message: "仅审核中的申请可撤回" }
+  # ============ 管理端（F11/F12/F14–F16/F19/F20）============
+  /api/v1/admin/claims:
+    get:
+      tags: [admin]
+      summary: F11 审核列表
+      description: 特征描述与物品信息对照展示（前端两栏）；默认按提交时间正序（REQ-11）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [REVIEWING, APPROVED, REJECTED, WITHDRAWN], default: REVIEWING }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 审核列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PagedClaim" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/claims/{id}/approve:
+    post:
+      tags: [admin]
+      summary: F11 审核通过
+      description: 通过→物品「待归还」，其余待审申请自动驳回；归还地点必填（REQ-13 邮件内容）；邮件立即异步投递（1 分钟内），失败入重试队列且**不阻断审核**——响应含通知投递状态提示（REQ-11/13，NFR-03）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApproveClaimRequest" }
+      responses:
+        "200":
+          description: 审核完成
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Claim" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 非「审核中」状态
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: STATE_CONFLICT, message: "仅审核中的申请可通过" }
+  /api/v1/admin/claims/{id}/reject:
+    post:
+      tags: [admin]
+      summary: F11 审核驳回
+      description: 驳回理由必填（≥5 字）且申请人可见；邮件通知同 approve（REQ-11/13）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RejectClaimRequest" }
+      responses:
+        "200":
+          description: 已驳回
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Claim" }
+        "400":
+          description: 驳回理由不足 5 字
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: VALIDATION_ERROR, message: "驳回理由至少 5 字" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/items/found/{id}/return-confirm:
+    post:
+      tags: [admin]
+      summary: F12 确认归还（闭环留痕）
+      description: 「待归还」确认后→「已归还」并写流转日志（时间/操作人/前后状态）；已归还记录拒绝任何新申请（REQ-12）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 已归还
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FoundItem" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: 非「待归还」状态
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: STATE_CONFLICT, message: "仅待归还状态可确认归还" }
+  /api/v1/admin/items/{itemType}/{id}/take-down-violation:
+    post:
+      tags: [admin]
+      summary: F14 违规下架
+      description: 下架后发布者可见原因；下架招领记录→待审申请自动驳回并通知；写流转日志（REQ-14）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: itemType
+          in: path
+          required: true
+          schema: { type: string, enum: [lost, found] }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TakeDownViolationRequest" }
+      responses:
+        "200": { description: 已下架（返回更新后的记录） }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/items/{itemType}/{id}/category:
+    put:
+      tags: [admin]
+      summary: F14 修改分类
+      description: 改分类后新分类检索可命中、旧分类不再出现（REQ-14）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: itemType
+          in: path
+          required: true
+          schema: { type: string, enum: [lost, found] }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [categoryId]
+              properties:
+                categoryId: { type: integer, format: int64 }
+      responses:
+        "200": { description: 已改分类 }
+        "400":
+          description: 分类不存在
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { code: VALIDATION_ERROR, message: "分类不存在" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/admin/items/found/offline:
+    post:
+      tags: [admin]
+      summary: F15 代录线下代收点物品
+      description: 标注「来源：线下代收」、发布者显示为代收点名称；归还地点默认取代收点信息；超 30 天无人认领高亮提示移交（前端按 created_at 计算）（REQ-15）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOfflineFoundRequest" }
+      responses:
+        "201":
+          description: 已代录
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FoundItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/users:
+    get:
+      tags: [admin]
+      summary: F16 用户检索（禁用账号前置查询）
+      description: 按学号/邮箱/昵称关键词检索用户（REQ-16）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: keyword
+          in: query
+          required: true
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: 用户列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/users/{id}/disable:
+    post:
+      tags: [admin]
+      summary: F16 禁用违规账号
+      description: 累计 3 次冒领判定可禁用；未处理申请自动驳回；禁用后登录提示联系管理员并给申诉入口（前端文案）（REQ-16）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DisableUserRequest" }
+      responses:
+        "200":
+          description: 已禁用
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/users/{id}/enable:
+    post:
+      tags: [admin]
+      summary: F16 恢复账号
+      description: 恢复后历史数据不受影响（REQ-16）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: 已恢复
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/admin/dashboard:
+    get:
+      tags: [admin]
+      summary: F19 平台统计看板
+      description: 待认领/认领待审/待归还/已归还数量与已归还占比；7 天按天曲线与数据库一致（误差 0）；超时未归还清单可直接跳详情；「通知失败 N 条」（NFR-03 告警可见）（REQ-19）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: 看板数据
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dashboard" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/export/status-logs:
+    get:
+      tags: [admin]
+      summary: F20 导出记录流转日志（CSV）
+      description: 五字段（时间/操作人/原状态/新状态/理由），按时间正序完整无遗漏；敏感字段脱敏（昵称、学号掩码，不含密码/完整手机号）（REQ-20，NFR-02）
+      x-role: [ADMIN]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: entityType
+          in: query
+          schema: { type: string, enum: [LOST_ITEM, FOUND_ITEM, CLAIM] }
+          description: 缺省=全部
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: CSV 文件（text/csv，UTF-8 BOM）
+          content:
+            text/csv:
+              schema:
+                type: string
+                description: 表头 time,operator,fromStatus,toStatus,reason；每行一条日志
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: session-token
+      description: 登录会话令牌；SecurityInterceptor 校验角色（x-role）与登录态（REQ-17）
+  responses:
+    BadRequest:
+      description: 参数校验失败（前后端双重校验，NFR-02 同源规则）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: 未登录（REQ-17：GUEST 请求受保护接口 → 401 且零写入）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: UNAUTHORIZED, message: "请先登录" }
+    Forbidden:
+      description: 无权限（REQ-17：越权返回 403 并记审计日志）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: FORBIDDEN, message: "无权执行该操作" }
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: NOT_FOUND, message: "记录不存在" }
+    Conflict:
+      description: 状态冲突（状态机不允许该流转）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: STATE_CONFLICT, message: "当前状态不允许该操作" }
+    RateLimited:
+      description: 触发防灌水（REQ-06：10 分钟内第 4 条）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: RATE_LIMITED, message: "发布过于频繁，请 10 分钟后再试" }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: 机器可读错误码（VALIDATION_ERROR/DUPLICATE_ACCOUNT/BAD_CREDENTIALS/ACCOUNT_LOCKED/UNAUTHORIZED/FORBIDDEN/NOT_FOUND/STATE_CONFLICT/CLAIM_LIMIT_EXCEEDED/RATE_LIMITED）
+        message:
+          type: string
+          description: 人可读提示（前端直接展示）
+        details:
+          type: object
+          additionalProperties: true
+          description: 附加信息（如锁定截止时间）
+    User:
+      type: object
+      required: [id, account, nickname, role, status]
+      properties:
+        id: { type: integer, format: int64 }
+        account: { type: string, description: 学号/邮箱；列表展示时按脱敏规则掩码（NFR-02） }
+        nickname: { type: string }
+        role: { type: string, enum: [USER, ADMIN] }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+    Category:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+    CollectionPoint:
+      type: object
+      required: [id, name, building, hours]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        building: { type: string }
+        hours: { type: string }
+        locationDesc: { type: string, nullable: true }
+    FoundItem:
+      type: object
+      required: [id, name, category, location, foundTime, source, status, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+        location: { type: string }
+        foundTime: { type: string, format: date-time }
+        description: { type: string, nullable: true }
+        source: { type: string, enum: [USER, OFFLINE] }
+        sourcePoint:
+          allOf: [{ $ref: "#/components/schemas/CollectionPoint" }]
+          nullable: true
+          description: 仅代录（OFFLINE）返回；此时发布者显示为代收点名称（REQ-15）
+        returnLocation: { type: string, nullable: true }
+        status: { type: string, enum: [PENDING_CLAIM, CLAIM_REVIEW, PENDING_RETURN, RETURNED, TAKEN_DOWN] }
+        publisher:
+          type: object
+          description: 发布者昵称快照（代录时=代收点名称，REQ-15）
+          required: [nickname]
+          properties:
+            nickname: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    LostItem:
+      type: object
+      required: [id, name, category, location, lostTime, status, contactMasked, contactVisible, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+        location: { type: string }
+        lostTime: { type: string, format: date-time }
+        description: { type: string, nullable: true }
+        contact:
+          type: string
+          nullable: true
+          description: 完整联系方式——仅 PUBLIC 且已登录 / 本人 / 管理员返回；其余省略（NFR-02）
+        contactMasked: { type: string, description: 掩码后联系方式（中间四位掩码，REQ-07） }
+        contactVisible: { type: string, enum: [PUBLIC, PRIVATE] }
+        status: { type: string, enum: [SEEKING, COMPLETED, TAKEN_DOWN] }
+        publisher:
+          type: object
+          required: [nickname]
+          properties:
+            nickname: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PagedFoundItem:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/FoundItem" }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer, description: 结果数（REQ-02「显示结果数」） }
+    PagedLostItem:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LostItem" }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+    RegisterRequest:
+      type: object
+      required: [account, nickname, password, passwordConfirm]
+      properties:
+        account: { type: string, maxLength: 64, description: 学号/邮箱，唯一（REQ-04） }
+        nickname: { type: string, maxLength: 32 }
+        password: { type: string, minLength: 8, description: ≥8 位；前后端双重校验（REQ-04） }
+        passwordConfirm: { type: string, minLength: 8, description: 两次一致（REQ-04） }
+    LoginRequest:
+      type: object
+      required: [account, password]
+      properties:
+        account: { type: string }
+        password: { type: string }
+    LoginResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string, description: 会话令牌 }
+        user: { $ref: "#/components/schemas/User" }
+    TempPasswordResponse:
+      type: object
+      required: [userId, tempPassword, expiresAt]
+      properties:
+        userId: { type: integer, format: int64 }
+        tempPassword: { type: string, description: 一次性临时密码（REQ-18） }
+        expiresAt: { type: string, format: date-time, description: 24 小时有效，过期失效（REQ-18） }
+    ChangePasswordRequest:
+      type: object
+      required: [oldPassword, newPassword]
+      properties:
+        oldPassword: { type: string }
+        newPassword: { type: string, minLength: 8 }
+    PublishLostRequest:
+      type: object
+      required: [name, categoryId, location, lostTime]
+      properties:
+        name: { type: string, maxLength: 64 }
+        categoryId: { type: integer, format: int64 }
+        location: { type: string, maxLength: 64 }
+        lostTime: { type: string, format: date-time, description: 缺时间字段阻止提交（REQ-07） }
+        description: { type: string, maxLength: 500, nullable: true }
+        contact: { type: string, maxLength: 64, nullable: true }
+        contactVisible: { type: string, enum: [PUBLIC, PRIVATE], default: PRIVATE }
+    PublishFoundRequest:
+      type: object
+      required: [name, categoryId, location, foundTime]
+      properties:
+        name: { type: string, maxLength: 64 }
+        categoryId: { type: integer, format: int64 }
+        location: { type: string, maxLength: 64 }
+        foundTime: { type: string, format: date-time }
+        description: { type: string, maxLength: 500, nullable: true }
+    ClaimCreateRequest:
+      type: object
+      required: [description]
+      properties:
+        description: { type: string, minLength: 10, maxLength: 500, description: 特征描述 ≥10 字（REQ-09） }
+    Claim:
+      type: object
+      required: [id, foundItemId, itemName, description, status, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        foundItemId: { type: integer, format: int64 }
+        itemName: { type: string, description: 物品名（列表展示用） }
+        description: { type: string, description: 特征描述；审核列表与物品信息对照展示（REQ-11） }
+        status: { type: string, enum: [REVIEWING, APPROVED, REJECTED, WITHDRAWN] }
+        rejectReason: { type: string, nullable: true, description: 驳回理由（≥5 字）且申请人可见（REQ-11） }
+        rejectType: { type: string, enum: [NORMAL, FALSE_CLAIM], nullable: true, description: 驳回类型（冒领判定，REQ-16） }
+        claimant:
+          type: object
+          required: [nickname]
+          properties:
+            nickname: { type: string }
+        reviewedBy: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        reviewedAt: { type: string, format: date-time, nullable: true }
+    PagedClaim:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Claim" }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer }
+    ApproveClaimRequest:
+      type: object
+      required: [returnLocation]
+      properties:
+        returnLocation: { type: string, maxLength: 128, description: 归还地点（REQ-13 邮件含归还地点） }
+    RejectClaimRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 5, maxLength: 200, description: 驳回理由 ≥5 字（REQ-11） }
+        rejectType: { type: string, enum: [NORMAL, FALSE_CLAIM], default: NORMAL, description: 驳回类型；FALSE_CLAIM=冒领判定（累计 3 次可禁用，REQ-16） }
+    TakeDownViolationRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 200, description: 违规原因，发布者可见（REQ-14） }
+    DisableUserRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 200, description: 禁用原因（冒领判定，REQ-16） }
+    CreateOfflineFoundRequest:
+      type: object
+      required: [name, categoryId, collectionPointId, location, foundTime]
+      properties:
+        name: { type: string, maxLength: 64 }
+        categoryId: { type: integer, format: int64 }
+        collectionPointId: { type: integer, format: int64, description: 代收点（来源：线下代收，REQ-15） }
+        location: { type: string, maxLength: 64 }
+        foundTime: { type: string, format: date-time }
+        description: { type: string, maxLength: 500, nullable: true }
+    OverdueItem:
+      type: object
+      required: [id, name, status, daysOverdue]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        status: { type: string }
+        daysOverdue: { type: integer, description: 停留「待归还」超 7 天计入超时清单（REQ-12） }
+        updatedAt: { type: string, format: date-time }
+    Dashboard:
+      type: object
+      required: [counts, dailySeries, overdueList, notificationFailedCount]
+      properties:
+        counts:
+          type: object
+          required: [pendingClaim, claimReview, pendingReturn, returned, returnedRatio]
+          properties:
+            pendingClaim: { type: integer }
+            claimReview: { type: integer }
+            pendingReturn: { type: integer }
+            returned: { type: integer }
+            returnedRatio: { type: number, format: double, description: 已归还占比（找回率指标，SRS §1.1） }
+        dailySeries:
+          type: array
+          description: 7 天按天曲线，与数据库一致（误差 0，REQ-19）
+          items:
+            type: object
+            required: [date, pendingClaim, returned]
+            properties:
+              date: { type: string, format: date }
+              pendingClaim: { type: integer }
+              returned: { type: integer }
+        overdueList:
+          type: array
+          items: { $ref: "#/components/schemas/OverdueItem" }
+        notificationFailedCount: { type: integer, description: 通知失败 N 条（NFR-03 告警可见） }
