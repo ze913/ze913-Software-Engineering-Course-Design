@@ -52,7 +52,7 @@
 | 423 | ACCOUNT_LOCKED | 连续 5 次密码错误锁定 10 分钟（details.lockedUntil） | REQ-05 |
 | 429 | RATE_LIMITED | 10 分钟内第 4 条发布（防灌水） | REQ-06 |
 
-> RBAC 约定：openapi.yaml 每个操作带 `x-role` 扩展标注（GUEST/USER/ADMIN），SecurityInterceptor 接口层强制（REQ-17）；前端隐藏按钮不作数——后端 401/403 是唯一防线。
+> RBAC 约定：openapi.yaml 每个操作带 `x-role` 扩展标注（GUEST/USER/ADMIN），SecurityInterceptor 接口层强制（REQ-17）；前端隐藏按钮不作数——后端 401/403 是唯一防线。角色语义：**ADMIN ⊇ USER**（SRS §2.2「ADMIN：USER 全部」）——标注 USER 的端点 ADMIN 亦可访问；标注 ADMIN 的仅管理端。401/403 审计日志落**应用日志**（滚动文件：时间/账号/URI/IP/结果），不落业务库（与流转日志 status_log 分家，避免混淆；如需查询导出再评估审计表，属演进预案）。
 
 ## 5. 端点 → 需求映射（追溯链：接口不是凭空来的）
 

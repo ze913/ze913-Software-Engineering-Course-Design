@@ -135,6 +135,8 @@ erDiagram
 | status | ENUM('ACTIVE','DISABLED') | NOT NULL DEFAULT 'ACTIVE' | 禁用账号（REQ-16）；禁用后登录被拒 |
 | login_fail_count | TINYINT | NOT NULL DEFAULT 0 | 连续失败计数，登录成功清零（REQ-05） |
 | locked_until | DATETIME | NULL | 连续 5 次错 → 锁 10 分钟；登录时校验（REQ-05） |
+| must_change_password | TINYINT(1) | NOT NULL DEFAULT 0 | 首登强制修改：临时密码登录后必须先改密（REQ-18） |
+| temp_password_expires_at | DATETIME | NULL | 临时密码过期时间（24 小时一次性，过期失效，REQ-18）；临时密码哈希复用 password_hash 列，不另存明文 |
 | created_at / updated_at | DATETIME | NOT NULL | 审计与「7 天按天曲线」依据（REQ-19） |
 
 ### 3.2 category —— 分类字典（设计新增）
@@ -175,7 +177,7 @@ erDiagram
 | source | ENUM('USER','OFFLINE') | NOT NULL DEFAULT 'USER' | 来源标注（REQ-15） |
 | return_location | VARCHAR(128) | NULL | 归还地点：审核通过时管理员填写（REQ-13 邮件含归还地点）；代录记录默认取代收点信息（REQ-15） |
 | status | ENUM('PENDING_CLAIM','CLAIM_REVIEW','PENDING_RETURN','RETURNED','TAKEN_DOWN') | NOT NULL DEFAULT 'PENDING_CLAIM' | 待认领/认领待审/待归还/已归还/已下架（SRS §3.2） |
-| created_at / updated_at | DATETIME | NOT NULL | 「待归还」超 7 天判断用 updated_at（REQ-12/19） |
+| created_at / updated_at | DATETIME | NOT NULL | created_at 兼作防灌水计数依据（REQ-06：10 分钟内第 4 条）；「待归还」超 7 天判断用 updated_at（REQ-12/19） |
 
 ### 3.5 claim —— 认领申请
 
@@ -187,9 +189,10 @@ erDiagram
 | description | VARCHAR(500) | NOT NULL | 特征描述；≥10 字在业务层校验（REQ-09） |
 | status | ENUM('REVIEWING','APPROVED','REJECTED','WITHDRAWN') | NOT NULL DEFAULT 'REVIEWING' | 审核中/已通过/已驳回/已撤回（SRS §3.2） |
 | reject_reason | VARCHAR(200) | NULL | 驳回理由（≥5 字业务层校验）且申请人可见（REQ-11） |
+| reject_type | ENUM('NORMAL','FALSE_CLAIM') | NULL | 驳回类型；FALSE_CLAIM＝冒领判定——「累计 3 次冒领判定可禁用」的数据载体（REQ-16）；计数由 COUNT 派生不冗余（§4.2） |
 | reviewed_by | BIGINT | FK→user.id NULL | 审核管理员（留痕） |
 | reviewed_at | DATETIME | NULL | 审核时间 |
-| created_at | DATETIME | NOT NULL | 同记录待审 ≤3 条与防灌水计数依据（REQ-09/06） |
+| created_at | DATETIME | NOT NULL | 同记录待审 ≤3 条计数依据（REQ-09） |
 
 ### 3.6 status_log —— 流转日志（三段留痕硬约束）
 
@@ -250,6 +253,10 @@ erDiagram
 - 语义不同：前者是**物品**状态机（SRS §3.2 招领记录状态机），后者是**申请**生命周期（认领申请状态机）——需求把两者定为两个独立状态机，各自有合法流转；
 - 用途不同：物品列表页按 found_item.status 筛选；审核列表按 claim.status 过滤——删除任何一列都无法同时高效服务两类查询；
 - **一致性靠事务而非派生**：状态迁移（提交申请→物品转认领待审；通过→物品转待归还+其余申请自动驳回）在业务层**同一事务**内原子完成，并同事务写 status_log 留痕。派生列会牺牲「每次状态变更写日志」的硬约束（SRS §3.2）。
+
+### 4.2b 「累计 3 次冒领判定」的计数不落库（可派生数据不冗余）
+
+REQ-16 要求「累计 3 次冒领判定可禁用」。设计上只存**事实**（claim.reject_type='FALSE_CLAIM'），不存派生计数列——「累计 N 次」由 `COUNT(claim WHERE claimant_id=? AND reject_type='FALSE_CLAIM')` 在驳回动作时现算（管理端低频动作，无性能问题）。存计数列的风险是计数与明细不一致（经典冗余失效点：明细回滚/人工改单时计数漂移）。计数在业务层（ReviewService 驳回时判定 → AdminService 禁用建议）计算。
 
 ### 4.3 一个自觉的 3NF 例外（审计快照）
 

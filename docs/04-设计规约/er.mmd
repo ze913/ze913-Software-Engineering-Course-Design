@@ -21,6 +21,8 @@ erDiagram
         enum status "ACTIVE/DISABLED，REQ-16"
         tinyint login_fail_count "连续失败次数，REQ-05"
         datetime locked_until "锁定至，REQ-05 锁 10 分钟"
+        tinyint must_change_password "首登强制修改，REQ-18"
+        datetime temp_password_expires_at "临时密码过期（24h 一次性），REQ-18"
         datetime created_at
         datetime updated_at
     }
@@ -68,6 +70,7 @@ erDiagram
         varchar description "特征描述，≥10 字（业务层校验），REQ-09"
         enum status "REVIEWING/APPROVED/REJECTED/WITHDRAWN，SRS §3.2"
         varchar reject_reason "驳回理由 ≥5 字，可空，REQ-11"
+        enum reject_type "NORMAL/FALSE_CLAIM 冒领判定，REQ-16（计数派生）"
         bigint reviewed_by FK "→user.id，可空"
         datetime reviewed_at "可空"
         datetime created_at

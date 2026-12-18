@@ -1131,6 +1131,7 @@ components:
         description: { type: string, description: 特征描述；审核列表与物品信息对照展示（REQ-11） }
         status: { type: string, enum: [REVIEWING, APPROVED, REJECTED, WITHDRAWN] }
         rejectReason: { type: string, nullable: true, description: 驳回理由（≥5 字）且申请人可见（REQ-11） }
+        rejectType: { type: string, enum: [NORMAL, FALSE_CLAIM], nullable: true, description: 驳回类型（冒领判定，REQ-16） }
         claimant:
           type: object
           required: [nickname]
@@ -1159,6 +1160,7 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 5, maxLength: 200, description: 驳回理由 ≥5 字（REQ-11） }
+        rejectType: { type: string, enum: [NORMAL, FALSE_CLAIM], default: NORMAL, description: 驳回类型；FALSE_CLAIM=冒领判定（累计 3 次可禁用，REQ-16） }
     TakeDownViolationRequest:
       type: object
       required: [reason]
