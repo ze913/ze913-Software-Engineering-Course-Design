@@ -1,0 +1,80 @@
+%% 概要设计·体系结构图（第 6 课检查点，ADR-001 单体分层）
+%% 来源需求：REQ-01~20（模块与用例对应见 overview-design.md §5）；REQ-17（SecurityInterceptor）；REQ-13/NFR-03（MailPort 端口+双通道）
+%% 依赖规则：只向下依赖；界面层→业务层→数据层；业务层经 MailPort 端口依赖基础设施（依赖倒置）
+%% 万能模块警戒：AdminController 只转发不写业务（REQ-14/15/16/19/20 分工给三个服务）
+flowchart TB
+    subgraph 客户端["客户端（浏览器 / 前端页面）"]
+        UI["前端 SPA（清单三：给人用的界面，走 REST 契约）"]
+    end
+
+    subgraph 界面层["界面层 presentation —— 职责：管参数与权限的脸面，不写业务"]
+        SEC["SecurityInterceptor（横切：RBAC 401/403 + 审计日志，REQ-17）"]
+        BC["BrowseController（F01–F03 只读）"]
+        AC["AuthController（F04/F05/F18）"]
+        PC["PublishController（F06–F08）"]
+        CC["ClaimController（F09/F10）"]
+        RC["ReviewController（F11/F12）"]
+        AD["AdminController（F14–F16/F19/F20，只转发）"]
+    end
+
+    subgraph 业务层["业务层 service —— 职责：管用例与状态机（事务边界）"]
+        SS["SearchService（三条件检索 ≤2s）"]
+        AS["AuthService（注册/登录锁定/临时密码）"]
+        PS["PublishService（防灌水/脱敏/编辑下架）"]
+        CLS["ClaimService（≥10 字/待审≤3 条/撤回回退）"]
+        RS["ReviewService（审核通过驳回/归还闭环/自动驳回）"]
+        AD2["AdminService（违规下架/改分类/代录/禁用）"]
+        STS["StatsService（看板/超时清单）"]
+        ES["ExportService（CSV 五字段+脱敏）"]
+        MS["MailService（通知排队与重试，经 MailPort 调用）"]
+    end
+
+    subgraph 数据层["数据层 mapper —— 职责：管存取（CRUD，无业务规则）"]
+        M["User / Category / LostItem / FoundItem / Claim / StatusLog / CollectionPoint / Notification Mapper"]
+    end
+
+    subgraph 基础设施层["基础设施层 infra —— 职责：管外部通道（信息隐藏＝提示词边界）"]
+        MP["MailPort（端口，业务层只认识它）"]
+        SMA["SmtpMailAdapter（主通道）"]
+        SCA["ServerChanAdapter（备通道，风险 R-01 缓解）"]
+    end
+
+    subgraph 外部["外部系统"]
+        DB[("MySQL 8（8 张表，事务保证状态机原子流转）")]
+        SMTP["SMTP 邮件服务器（REQ-13）"]
+        SC["Server酱 HTTP Webhook（备用通知，NFR-03）"]
+    end
+
+    UI -->|"HTTP JSON /api/v1（契约：openapi.yaml）"| SEC
+    SEC --> BC
+    SEC --> AC
+    SEC --> PC
+    SEC --> CC
+    SEC --> RC
+    SEC --> AD
+    BC --> SS
+    AC --> AS
+    PC --> PS
+    CC --> CLS
+    RC --> RS
+    AD --> AD2
+    AD --> STS
+    AD --> ES
+    RS --> MS
+    AD2 --> MS
+    MS --> MP
+    MP --> SMA
+    MP --> SCA
+    SMA -->|"SMTP 协议（仅出站）"| SMTP
+    SCA -->|"HTTPS（仅出站）"| SC
+    SS --> M
+    AS --> M
+    PS --> M
+    CLS --> M
+    RS --> M
+    AD2 --> M
+    STS --> M
+    ES --> M
+    M --> DB
+
+    %% 状态变更留痕：业务层每次状态流转经 StatusLogMapper 写日志（SRS §3.2 硬约束，REQ-12/20）
